@@ -27,6 +27,7 @@ The script executes the following 6 steps sequentially:
    - Installs hardware-accelerated video decoding/encoding libraries for **Intel** (`intel-media-va-driver-non-free`, `vainfo`) and **NVIDIA** (`libnvidia-encode1`, `libnvcuvid1`).
 
 5. **Configure Silent Boot (GRUB & `systemd-fsck`)**
+   - Creates a timestamped backup of the existing `/etc/default/grub` (e.g., `/etc/default/grub.bak.YYYYMMDD_HHMMSS`) preserving original permissions (`cp -a`).
    - Updates `/etc/default/grub` to hide the menu (`GRUB_TIMEOUT=0`, `GRUB_TIMEOUT_STYLE=hidden`), disable console cursor blinking, and apply quiet kernel parameters (`quiet splash acpi_backlight=native loglevel=3 systemd.show_status=auto rd.udev.log_level=3 vt.global_cursor_default=0`).
    - Comments out `"Loading Linux..."` and `"Loading initial ramdisk..."` messages in `/etc/grub.d/10_linux`.
    - Creates a systemd drop-in override (`/etc/systemd/system/systemd-fsck@.service.d/quiet.conf`) to suppress standard `fsck` output during boot (errors are still logged to the journal and console).
@@ -53,24 +54,6 @@ The script executes the following 6 steps sequentially:
 2. Make it executable:
    ```bash
    chmod +x setup-debian13.sh
-   ```
-3. Run the script with `sudo`:
-   ```bash
-   sudo bash setup-debian13.sh
-   ```
-4. Once completed, **reboot** your system to apply the new kernel, NVIDIA drivers, Plymouth theme, and silent boot settings:
-   ```bash
-   sudo reboot
-   ```
-
----
-
-## ⚠️ Important Notes
-
-- **GRUB Configuration Overwrite:** Step 5 completely overwrites `/etc/default/grub`. If you have custom kernel parameters (such as dual-boot settings or custom resolutions), back up `/etc/default/grub` before running the script.
-- **Hidden GRUB Menu:** Because `GRUB_TIMEOUT=0` is set, if you ever need to access the GRUB menu (e.g., for recovery mode or older kernels), hold down the **`Shift`** key (BIOS) or repeatedly press **`Esc`** (UEFI) right after powering on your machine.
-- **Backlight Parameter:** `acpi_backlight=native` is included in the GRUB command line, which works well on most modern laptops. Remove it if you experience brightness control issues.
-- **Driver Compatibility:** `nvidia-open` only supports Turing (GTX 16xx / RTX 20xx) and newer GPUs. For older GPUs (Pascal/Maxwell/Kepler), adjust Step 3 accordingly before running.
 
 ---
 
