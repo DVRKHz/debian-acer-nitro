@@ -56,6 +56,13 @@ apt install -y \
 plymouth-set-default-theme bgrt
 
 echo "=== [5/6] Configurando Silent Boot en GRUB y systemd-fsck ==="
+# Crear respaldo de /etc/default/grub antes de modificarlo
+if [[ -f /etc/default/grub ]]; then
+    BACKUP_GRUB="/etc/default/grub.bak.$(date +%Y%m%d_%H%M%S)"
+    cp -a /etc/default/grub "${BACKUP_GRUB}"
+    echo "Respaldo creado en: ${BACKUP_GRUB}"
+fi
+
 cat << 'EOF' > /etc/default/grub
 GRUB_DEFAULT=0
 GRUB_TIMEOUT_STYLE=hidden
