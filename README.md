@@ -1,6 +1,6 @@
 # Debian 13 (Trixie) Post-Install & Optimization Script
 
-An automated Bash script to configure, modernize, and optimize a fresh **Debian 13 (Trixie) GNOME** installation for Acer Nitro laptop. It sets up modern APT repositories, installs a newer kernel from backports, configures open-source NVIDIA drivers, enables hardware video acceleration for Intel + NVIDIA setups, configures a silent boot experience, and integrates Flatpak/Flathub.
+An automated Bash script to configure, modernize, and optimize a fresh **Debian 13 (Trixie)** installation (with automatic **GNOME** and **KDE Plasma** detection) for Acer Nitro laptop. It sets up modern APT repositories, installs a newer kernel from backports, configures open-source NVIDIA drivers, enables hardware video acceleration for Intel + NVIDIA setups, configures a silent boot experience, and integrates Flatpak/Flathub with the appropriate desktop software store.
 
 ---
 
@@ -33,8 +33,13 @@ The script executes the following 6 steps sequentially:
    - Creates a systemd drop-in override (`/etc/systemd/system/systemd-fsck@.service.d/quiet.conf`) to suppress standard `fsck` output during boot (errors are still logged to the journal and console).
    - Regenerates GRUB configuration (`update-grub`) and updates initramfs for all installed kernels (`update-initramfs -u -k all`).
 
-6. **Flatpak & Flathub Integration**
-   - Installs `flatpak` and `gnome-software-plugin-flatpak`.
+6. **Flatpak & Flathub Integration (GNOME / KDE Plasma)**
+   - Automatically detects the installed desktop environment via environment variables and installed binaries/packages.
+   - Installs `flatpak` along with the matching software store plugin:
+     - **GNOME:** `gnome-software-plugin-flatpak`
+     - **KDE Plasma:** `plasma-discover-backend-flatpak`
+     - **Both:** Installs both plugins.
+     - **Other/Unknown:** Installs only the base `flatpak` package.
    - Adds the official **Flathub** remote repository if it is not already configured.
 
 ---
@@ -42,6 +47,7 @@ The script executes the following 6 steps sequentially:
 ## 📋 Prerequisites
 
 - A fresh or existing installation of **Debian 13 (Trixie)** (`amd64`).
+- **GNOME** or **KDE Plasma** desktop environment *(optional; Flatpak falls back to base installation if neither is detected)*.
 - An active internet connection.
 - Root or `sudo` privileges.
 - *(Recommended for Step 3 & 4)* A system with an **NVIDIA GPU** (compatible with `nvidia-open`, i.e., Turing/RTX 20-series or newer) and/or **Intel integrated graphics**.
@@ -54,9 +60,3 @@ The script executes the following 6 steps sequentially:
 2. Make it executable:
    ```bash
    chmod +x setup-debian13.sh
-
----
-
-## 📄 License
-
-This script is provided "as is" without warranty of any kind. You are free to modify and distribute it to fit your needs.
