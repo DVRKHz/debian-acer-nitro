@@ -1,25 +1,34 @@
 # Debian 13 (Trixie) Post-Install & Optimization Script
 
-An automated Bash script to configure, modernize, and optimize a fresh **Debian 13 (Trixie)** installation (with automatic **GNOME** and **KDE Plasma** detection) for Acer Nitro laptop. It sets up modern APT repositories, installs a newer kernel from backports, configures open-source NVIDIA drivers, enables hardware video acceleration for Intel + NVIDIA setups, configures a silent boot experience, and integrates Flatpak/Flathub with the appropriate desktop software store.
+An automated Bash script to configure, modernize, and optimize a fresh **Debian 13 (Trixie)** installation (with automatic **GNOME** and **KDE Plasma** detection) for Acer Nitro laptops. It sets up modern APT repositories, installs the **XanMod** kernel tailored to your CPU's `x86-64` level, lets you choose between XanMod's `nvidia-driver-620-open` or `extrepo`'s `nvidia-open` drivers, enables hardware video acceleration for Intel + NVIDIA setups, configures a silent boot experience, and integrates Flatpak/Flathub with the appropriate desktop software store.
 
 ---
 
 ## ✨ Features
 
-The script executes the following 6 steps sequentially:
+Before starting the installation steps, the script automatically detects:
+- The installed desktop environment (**GNOME**, **KDE Plasma**, both, or unknown).
+- The highest supported `x86-64` psABI level (`v1`–`v4`) from `/proc/cpuinfo` to select the optimal **XanMod** kernel package.
+- Your preferred NVIDIA driver source via an interactive prompt (`nvidia-driver-620-open` from XanMod by default, or `nvidia-open` from `extrepo`).
+
+The script then executes the following 6 steps sequentially:
 
 1. **Modernize APT Repositories (DEB822 Format)**
    - Adds `contrib`, `non-free`, and `non-free-firmware` components to existing sources.
    - Runs `apt modernize-sources` to convert legacy `.list` files into the modern `.sources` (DEB822) format.
    - Ensures `/etc/apt/sources.list.d/debian.sources` retains all required components.
 
-2. **Enable `trixie-backports` & Upgrade Kernel**
-   - Creates `/etc/apt/sources.list.d/debian-backports.sources`.
-   - Installs the latest `linux-image-amd64` and `linux-headers-amd64` packages from `trixie-backports`.
+2. **Add XanMod Repository & Install XanMod Kernel**
+   - Installs `wget`, `gnupg`, `ca-certificates`, and `lsb-release`.
+   - Registers the official XanMod PGP key in `/etc/apt/keyrings/xanmod-archive-keyring.gpg`.
+   - Removes legacy `debian-backports.sources` or `xanmod-release.list` files if present from previous runs.
+   - Creates `/etc/apt/sources.list.d/xanmod-release.sources` (DEB822 format) using the detected distribution codename (`lsb_release -sc`, e.g., `trixie`) with `main` and `non-free` components.
+   - Installs the matching XanMod kernel (`linux-xanmod-x64v1`, `v2`, `v3`, or `v4`).
+   - Installs minimal LLVM/DKMS dependencies (`dkms`, `libelf-dev`, `clang`, `lld`, `llvm`) for building external kernel modules.
 
-3. **Install NVIDIA Open Drivers via `extrepo`**
-   - Installs `extrepo` along with required certificates and tools (`curl`, `gnupg`, `ca-certificates`).
-   - Enables the `nvidia-cuda` repository and installs the `nvidia-open` kernel module/driver package.
+3. **Install NVIDIA Open Drivers (Interactive Choice)**
+   - **Option 1 (Default — Recommended with XanMod):** Installs `nvidia-driver-620-open` directly from the XanMod repository.
+   - **Option 2:** Installs `extrepo` (and `curl`), enables the `nvidia-cuda` repository, and installs the `nvidia-open` kernel module/driver package.
 
 4. **Plymouth Boot Splash, FFmpeg & Hardware Acceleration**
    - Installs `plymouth` and `plymouth-themes`, setting the default theme to `bgrt` (displays the motherboard/OEM logo during boot).
@@ -34,8 +43,7 @@ The script executes the following 6 steps sequentially:
    - Regenerates GRUB configuration (`update-grub`) and updates initramfs for all installed kernels (`update-initramfs -u -k all`).
 
 6. **Flatpak & Flathub Integration (GNOME / KDE Plasma)**
-   - Automatically detects the installed desktop environment via environment variables and installed binaries/packages.
-   - Installs `flatpak` along with the matching software store plugin:
+   - Uses the detected desktop environment to install `flatpak` along with the matching software store plugin:
      - **GNOME:** `gnome-software-plugin-flatpak`
      - **KDE Plasma:** `plasma-discover-backend-flatpak`
      - **Both:** Installs both plugins.
@@ -50,7 +58,7 @@ The script executes the following 6 steps sequentially:
 - **GNOME** or **KDE Plasma** desktop environment *(optional; Flatpak falls back to base installation if neither is detected)*.
 - An active internet connection.
 - Root or `sudo` privileges.
-- *(Recommended for Step 3 & 4)* A system with an **NVIDIA GPU** (compatible with `nvidia-open`, i.e., Turing/RTX 20-series or newer) and/or **Intel integrated graphics**.
+- *(Recommended for Step 3 & 4)* A system with an **NVIDIA GPU** (compatible with open kernel modules, i.e., Turing/RTX 20-series or newer) and/or **Intel integrated graphics**.
 
 ---
 
