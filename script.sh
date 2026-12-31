@@ -98,6 +98,21 @@ apt install -y \
     libnvidia-encode1 \
     libnvcuvid1
 
+# Corrección para "Información del sistema" de KDE Plasma con driver propietario NVIDIA:
+# sin libvulkan-dev falta el enlace simbólico libvulkan.so (solo existe libvulkan.so.1).
+# Qt busca libvulkan.so, no logra cargar Vulkan dentro de kinfocenter y recurre a OpenGL
+# con DRI_PRIME=1 (que no entiende el driver privativo de NVIDIA), mostrando "llvmpipe"
+# en lugar de la GPU NVIDIA. GNOME no utiliza este mecanismo y no lo necesita.
+case "${DESKTOP_ENV}" in
+    kde|both)
+        echo ">>> Instalando libvulkan-dev para la detección correcta de GPU en Información del sistema de Plasma..."
+        apt install -y libvulkan-dev
+        ;;
+    *)
+        echo ">>> Entorno ${DESKTOP_ENV^^}: se omite libvulkan-dev (solo es necesario en KDE Plasma)."
+        ;;
+esac
+
 plymouth-set-default-theme bgrt
 
 echo "=== [5/6] Configurando Silent Boot en GRUB y systemd-fsck ==="
