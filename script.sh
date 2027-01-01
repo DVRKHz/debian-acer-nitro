@@ -1,30 +1,25 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Evitar bloqueos por diálogos interactivos de debconf (ej. nvidia/plymouth)
+# Evitar bloqueos por diálogos interactivos de debconf (ej. plymouth)
 export DEBIAN_FRONTEND=noninteractive
 
 # Valores por defecto configurables por flags
-ACPI_BACKLIGHT_MODE="auto" # auto | on | off
 GRUB_TIMEOUT_VAL="0"
 ENABLE_EARLY_KMS=true
 PERSIST_GRUB_PATCH=true
 LOG_FILE=""
-LATEST_KVER=""
-NVIDIA_BUILD_OK=true
 
 trap 'echo "" >&2; echo "ERROR en línea ${LINENO}: fallo al ejecutar -> ${BASH_COMMAND}" >&2; echo "Registro disponible en: ${LOG_FILE:-no creado aún}" >&2' ERR
 
 usage() {
     cat << 'EOF'
-Uso: sudo bash postinstall-debian13.sh [opciones]
+Uso: sudo bash postinstall-debian13-amd.sh [opciones]
 
 Opciones:
-  --acpi-backlight       Fuerza añadir acpi_backlight=native al kernel.
-  --no-acpi-backlight    Omite acpi_backlight=native incluso en portátiles híbridos.
   --grub-timeout=N       Segundos de espera del menú GRUB (por defecto: 0).
                          Recomendado: --grub-timeout=2 en el primer arranque con kernel nuevo.
-  --no-early-kms         No añade módulos i915/nvidia a /etc/initramfs-tools/modules.
+  --no-early-kms         No añade el módulo amdgpu a /etc/initramfs-tools/modules.
   --no-persist-grub      No instala el hook de APT que re-silencia /etc/grub.d/10_linux.
   -h, --help             Muestra esta ayuda y sale.
 EOF
@@ -33,12 +28,6 @@ EOF
 # Parsear argumentos antes de exigir root para permitir --help sin sudo
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --acpi-backlight)
-            ACPI_BACKLIGHT_MODE="on"
-            ;;
-        --no-acpi-backlight)
-            ACPI_BACKLIGHT_MODE="off"
-            ;;
         --grub-timeout)
             shift
             if [[ $# -eq 0 ]]; then
@@ -100,7 +89,7 @@ if [[ "${ARCH}" != "amd64" ]]; then
 fi
 
 # Configurar archivo de log en /var/log manteniendo salida en pantalla
-LOG_FILE="/var/log/debian-postinstall-$(date +%Y%m%d_%H%M%S).log"
+LOG_FILE="/var/log/debian-postinstall-amd-$(date +%Y%m%d_%H%M%S).log"
 exec > >(tee -a "${LOG_FILE}") 2>&1
 echo ">>> Guardando registro completo en: ${LOG_FILE}"
 echo ""
@@ -172,7 +161,7 @@ DESKTOP_ENV="$(detect_desktop)"
 echo ">>> Entorno de escritorio detectado: ${DESKTOP_ENV^^}"
 echo ""
 
-echo "=== [1/6] Modernizando repositorios APT (DEB822), actualizaciones base y firmware ==="
+echo "=== [1/5] Modernizando repositorios APT (DEB822), microcódigo y firmware AMD ==="
 if [[ -f /etc/apt/sources.list ]]; then
     sed -i -E 's/^(deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]+)?[^[:space:]]+[[:space:]]+trixie(-updates|-security)?[[:space:]]+main)([[:space:]].*)?$/\1 contrib non-free non-free-firmware/' /etc/apt/sources.list
 fi
@@ -188,48 +177,34 @@ fi
 "${APT_GET[@]}" update
 "${APT_GET[@]}" upgrade -y
 
-# Utilidades base (incluye pciutils para lspci y mokutil para comprobar Secure Boot)
-BASE_PKGS=("curl" "gnupg" "ca-certificates" "pciutils" "mokutil" "firmware-linux")
+# Utilidades base y firmware
+BASE_PKGS=("curl" "gnupg" "ca-certificates" "pciutils" "firmware-linux")
 
-if grep -q "GenuineIntel" /proc/cpuinfo; then
-    echo ">>> CPU Intel detectada: se añadirá intel-microcode."
-    BASE_PKGS+=("intel-microcode")
-elif grep -q "AuthenticAMD" /proc/cpuinfo; then
+if grep -q "AuthenticAMD" /proc/cpuinfo; then
     echo ">>> CPU AMD detectada: se añadirá amd64-microcode."
     BASE_PKGS+=("amd64-microcode")
+else
+    echo ">>> Aviso: no se detectó una CPU AMD; se omite amd64-microcode."
 fi
 
 "${APT_GET[@]}" install -y "${BASE_PKGS[@]}"
 
-# Detección de GPUs ahora que lspci está garantizado
-HAS_NVIDIA_GPU=false
-HAS_INTEL_GPU=false
-if lspci | grep -qiE "vga.*nvidia|3d.*nvidia|display.*nvidia"; then
-    HAS_NVIDIA_GPU=true
-fi
-if lspci | grep -qiE "vga.*intel|3d.*intel|display.*intel"; then
-    HAS_INTEL_GPU=true
-fi
-echo ">>> GPUs detectadas -> Intel: ${HAS_INTEL_GPU} | NVIDIA: ${HAS_NVIDIA_GPU}"
+# Detección de GPUs AMD (iGPU y/o dGPU) ahora que lspci está garantizado
+HAS_AMD_GPU=false
+AMD_GPU_COUNT=0
+AMD_GPUS="$(lspci | grep -iE '(vga|3d|display).*(amd|ati|advanced micro devices)' || true)"
 
-# Decidir parámetro acpi_backlight=native según flag o detección de portátil híbrido
-ADD_ACPI_BACKLIGHT=false
-case "${ACPI_BACKLIGHT_MODE}" in
-    on)
-        ADD_ACPI_BACKLIGHT=true
-        ;;
-    off)
-        ADD_ACPI_BACKLIGHT=false
-        ;;
-    auto)
-        if [[ "${HAS_INTEL_GPU}" == true && "${HAS_NVIDIA_GPU}" == true ]] && compgen -G "/sys/class/backlight/*" >/dev/null; then
-            ADD_ACPI_BACKLIGHT=true
-        fi
-        ;;
-esac
-echo ">>> acpi_backlight=native: ${ADD_ACPI_BACKLIGHT} (modo: ${ACPI_BACKLIGHT_MODE})"
+if [[ -n "${AMD_GPUS}" ]]; then
+    HAS_AMD_GPU=true
+    AMD_GPU_COUNT="$(printf '%s\n' "${AMD_GPUS}" | wc -l)"
+    echo ">>> GPUs AMD detectadas (${AMD_GPU_COUNT}):"
+    printf '%s\n' "${AMD_GPUS}" | sed 's/^/    /'
+    "${APT_GET[@]}" install -y firmware-amd-graphics
+else
+    echo ">>> Aviso: no se detectaron GPUs AMD vía lspci."
+fi
 
-echo "=== [2/6] Añadiendo Debian 13 (trixie-backports) e instalando kernel reciente ==="
+echo "=== [2/5] Añadiendo Debian 13 (trixie-backports) e instalando kernel reciente ==="
 cat << 'EOF' > /etc/apt/sources.list.d/debian-backports.sources
 Types: deb deb-src
 URIs: http://deb.debian.org/debian/
@@ -239,41 +214,16 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
 
 "${APT_GET[@]}" update
-"${APT_GET[@]}" install -y -t trixie-backports linux-image-amd64 linux-headers-amd64
+# No se instalan linux-headers-amd64 porque amdgpu viene integrado en el kernel (sin DKMS)
+"${APT_GET[@]}" install -y -t trixie-backports linux-image-amd64
 
-echo "=== [3/6] Configurando extrepo e instalando drivers nvidia-open ==="
-if [[ "${HAS_NVIDIA_GPU}" == true ]]; then
-    "${APT_GET[@]}" install -y extrepo
-    extrepo enable nvidia-cuda
-    "${APT_GET[@]}" update
-    "${APT_GET[@]}" install -y nvidia-open
-
-    # Habilitar servicios de suspensión/hibernación NVIDIA si existen
-    for svc in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service; do
-        if systemctl list-unit-files "${svc}" >/dev/null 2>&1; then
-            systemctl enable "${svc}" >/dev/null 2>&1 || true
-        fi
-    done
-
-    # Verificar que el módulo nvidia.ko haya compilado para el kernel más reciente
-    LATEST_KVER="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n1 || true)"
-    echo ">>> Verificando compilación de nvidia.ko para el kernel ${LATEST_KVER:-desconocido}..."
-    if command -v dkms >/dev/null 2>&1; then
-        dkms status || true
-    fi
-
-    if [[ -n "${LATEST_KVER}" ]] && find "/lib/modules/${LATEST_KVER}" -type f \( -name 'nvidia.ko' -o -name 'nvidia.ko.xz' -o -name 'nvidia.ko.zst' \) 2>/dev/null | grep -q .; then
-        echo ">>> OK: módulo del kernel NVIDIA encontrado para ${LATEST_KVER}."
-    else
-        echo ">>> [ADVERTENCIA] No se encontró nvidia.ko para el kernel ${LATEST_KVER:-desconocido}."
-        echo "    NO reinicies sin revisar '${LOG_FILE}' y la salida de 'dkms status'."
-        NVIDIA_BUILD_OK=false
-    fi
-else
-    echo ">>> No se detectó GPU NVIDIA: se omite extrepo nvidia-cuda y nvidia-open."
+# Si existe firmware-amd-graphics en trixie-backports, instalarlo para acompañar al kernel reciente
+if [[ "${HAS_AMD_GPU}" == true ]] && apt-cache madison firmware-amd-graphics 2>/dev/null | grep "trixie-backports" >/dev/null; then
+    echo ">>> Instalando firmware-amd-graphics desde trixie-backports..."
+    "${APT_GET[@]}" install -y -t trixie-backports firmware-amd-graphics
 fi
 
-echo "=== [4/6] Instalando Plymouth (bgrt), FFmpeg y aceleración por hardware ==="
+echo "=== [3/5] Instalando Plymouth (bgrt), FFmpeg, Mesa/Vulkan y aceleración VA-API ==="
 MEDIA_PKGS=(
     "plymouth"
     "plymouth-themes"
@@ -284,36 +234,12 @@ MEDIA_PKGS=(
     "gstreamer1.0-plugins-ugly"
 )
 
-if [[ "${HAS_NVIDIA_GPU}" == true ]]; then
-    echo ">>> GPU NVIDIA detectada: se añadirán libnvidia-encode1 y libnvcuvid1."
-    MEDIA_PKGS+=("libnvidia-encode1" "libnvcuvid1")
-fi
-
-if [[ "${HAS_INTEL_GPU}" == true ]]; then
-    echo ">>> GPU Intel detectada: se añadirán intel-media-va-driver-non-free y vainfo."
-    MEDIA_PKGS+=("intel-media-va-driver-non-free" "vainfo")
-else
-    echo ">>> No se detectó GPU Intel: se omiten paquetes VA-API de Intel."
+if [[ "${HAS_AMD_GPU}" == true ]]; then
+    echo ">>> GPU AMD detectada: se añadirán mesa-vulkan-drivers (RADV), mesa-va-drivers, vainfo y vulkan-tools."
+    MEDIA_PKGS+=("mesa-vulkan-drivers" "mesa-va-drivers" "vainfo" "vulkan-tools")
 fi
 
 "${APT_GET[@]}" install -y "${MEDIA_PKGS[@]}"
-
-# Corrección para "Información del sistema" de KDE Plasma con driver propietario NVIDIA:
-# sin libvulkan-dev falta el enlace simbólico libvulkan.so (solo existe libvulkan.so.1).
-# Qt busca libvulkan.so, no logra cargar Vulkan dentro de kinfocenter y recurre a OpenGL
-# con DRI_PRIME=1 (que no entiende el driver privativo de NVIDIA), mostrando "llvmpipe"
-# en lugar de la GPU NVIDIA. GNOME no utiliza este mecanismo y no lo necesita.
-if [[ "${HAS_NVIDIA_GPU}" == true ]]; then
-    case "${DESKTOP_ENV}" in
-        kde|both)
-            echo ">>> Instalando libvulkan-dev para la detección correcta de GPU en Información del sistema de Plasma..."
-            "${APT_GET[@]}" install -y libvulkan-dev
-            ;;
-        *)
-            echo ">>> Entorno ${DESKTOP_ENV^^}: se omite libvulkan-dev (solo es necesario en KDE Plasma)."
-            ;;
-    esac
-fi
 
 if [[ -f /sys/firmware/acpi/bgrt/image ]]; then
     echo ">>> Logo BGRT de firmware detectado: se aplicará tema Plymouth 'bgrt'."
@@ -322,7 +248,7 @@ else
 fi
 plymouth-set-default-theme bgrt
 
-echo "=== [5/6] Configurando Silent Boot en GRUB, systemd-fsck y Early KMS ==="
+echo "=== [4/5] Configurando Silent Boot en GRUB, systemd-fsck y Early KMS (amdgpu) ==="
 mkdir -p /etc/default/grub.d
 
 GRUB_OPTS=(
@@ -333,16 +259,9 @@ GRUB_OPTS=(
     "rd.udev.log_level=3"
     "vt.global_cursor_default=0"
 )
-if [[ "${ADD_ACPI_BACKLIGHT}" == true ]]; then
-    GRUB_OPTS+=("acpi_backlight=native")
-fi
-if [[ "${HAS_NVIDIA_GPU}" == true ]]; then
-    GRUB_OPTS+=("nvidia-drm.modeset=1" "nvidia-drm.fbdev=1")
-fi
 GRUB_OPTS_STR="${GRUB_OPTS[*]}"
 
 # Drop-in que añade solo los parámetros faltantes sin sobrescribir opciones previas (ej. resume=UUID=...)
-# Se omite GRUB_RECORDFAIL_TIMEOUT porque es un parche de Ubuntu ignorado por el GRUB estándar de Debian.
 cat << EOF > /etc/default/grub.d/99-silent-boot.cfg
 GRUB_TIMEOUT_STYLE=hidden
 GRUB_TIMEOUT=${GRUB_TIMEOUT_VAL}
@@ -420,16 +339,13 @@ StandardOutput=null
 StandardError=journal+console
 EOF
 
-# Early KMS en initramfs para transición fluida entre GRUB y Plymouth
+# Early KMS en initramfs para transición fluida entre GRUB y Plymouth con amdgpu
 if [[ "${ENABLE_EARLY_KMS}" == true ]]; then
-    echo ">>> Configurando Early KMS en /etc/initramfs-tools/modules..."
-    if [[ "${HAS_INTEL_GPU}" == true ]]; then
-        add_initramfs_module "i915"
-    fi
-    if [[ "${HAS_NVIDIA_GPU}" == true && "${NVIDIA_BUILD_OK}" == true ]]; then
-        for mod in nvidia nvidia_modeset nvidia_uvm nvidia_drm; do
-            add_initramfs_module "${mod}"
-        done
+    if [[ "${HAS_AMD_GPU}" == true ]]; then
+        echo ">>> Configurando Early KMS (amdgpu) en /etc/initramfs-tools/modules..."
+        add_initramfs_module "amdgpu"
+    else
+        echo ">>> No se detectó GPU AMD: se omite amdgpu en Early KMS."
     fi
 else
     echo ">>> Early KMS omitido (--no-early-kms)."
@@ -438,7 +354,7 @@ fi
 update-grub
 update-initramfs -u -k all
 
-echo "=== [6/6] Instalando soporte Flatpak, Flathub y plugin de tienda para ${DESKTOP_ENV^^} ==="
+echo "=== [5/5] Instalando soporte Flatpak, Flathub y plugin de tienda para ${DESKTOP_ENV^^} ==="
 FLATPAK_PKGS=("flatpak")
 
 case "${DESKTOP_ENV}" in
@@ -464,40 +380,26 @@ echo ">>> Limpiando paquetes huérfanos y caché de APT..."
 "${APT_GET[@]}" autoremove -y
 "${APT_GET[@]}" clean
 
-# Verificar si Secure Boot está activo para advertir sobre la llave MOK de DKMS
-if command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
-    echo ""
-    echo ">>> [ATENCIÓN] Secure Boot está ACTIVADO en este equipo."
-    if [[ "${HAS_NVIDIA_GPU}" == true && -f /var/lib/dkms/mok.pub ]]; then
-        echo "    Para que el módulo nvidia-open cargue tras reiniciar, registra la llave MOK:"
-        echo "      sudo mokutil --import /var/lib/dkms/mok.pub"
-        echo "    Luego reinicia y completa el registro en la pantalla azul de MOK Manager."
-    fi
-fi
-
 echo ""
 echo "=========================================================================="
 echo " ¡Configuración completada!                                               "
 echo " Entorno detectado: ${DESKTOP_ENV^^}                                     "
-echo " GPUs -> Intel: ${HAS_INTEL_GPU} | NVIDIA: ${HAS_NVIDIA_GPU}              "
-echo " GRUB_TIMEOUT=${GRUB_TIMEOUT_VAL} | acpi_backlight=native: ${ADD_ACPI_BACKLIGHT}"
+echo " GPUs AMD detectadas: ${AMD_GPU_COUNT}                                    "
+echo " GRUB_TIMEOUT=${GRUB_TIMEOUT_VAL} | Early KMS (amdgpu): ${ENABLE_EARLY_KMS}"
 echo " Registro guardado en: ${LOG_FILE}                                        "
 echo ""
 echo " Tras reiniciar, verifica con:                                            "
 echo "   cat /proc/cmdline                                                      "
-if [[ "${HAS_NVIDIA_GPU}" == true ]]; then
-    echo "   nvidia-smi                                                             "
-    echo "   flatpak update   (para descargar org.freedesktop.Platform.GL.nvidia-*) "
-fi
-if [[ "${HAS_INTEL_GPU}" == true ]]; then
-    echo "   vainfo           (VA-API en iGPU Intel para navegación y batería)      "
+echo "   lspci -k | grep -A 3 -iE 'vga|3d|display'   (confirma driver: amdgpu)  "
+if [[ "${HAS_AMD_GPU}" == true ]]; then
+    echo "   vulkaninfo --summary                        (driver RADV / Vulkan)     "
+    echo "   vainfo                                      (aceleración VA-API)       "
+    if [[ "${AMD_GPU_COUNT}" -gt 1 ]]; then
+        echo "   # Tienes iGPU + dGPU activas; para probar la segunda GPU en VA-API:    "
+        echo "   vainfo --display drm --device /dev/dri/renderD129                      "
+    fi
 fi
 echo "=========================================================================="
-
-if [[ "${HAS_NVIDIA_GPU}" == true && "${NVIDIA_BUILD_OK}" == false ]]; then
-    echo ""
-    echo ">>> [IMPORTANTE] Falló la verificación de nvidia.ko. Revisa el log antes de reiniciar."
-fi
 
 if [[ -t 0 ]]; then
     if read -r -p "¿Deseas reiniciar el equipo ahora para aplicar todos los cambios? [s/N]: " REPLY; then
