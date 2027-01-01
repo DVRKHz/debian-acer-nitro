@@ -10,6 +10,18 @@ if [[ "${EUID}" -ne 0 ]]; then
     exit 1
 fi
 
+# Configurar archivo de log en /var/log manteniendo salida en pantalla
+LOG_FILE="/var/log/debian-postinstall-$(date +%Y%m%d_%H%M%S).log"
+exec > >(tee -a "${LOG_FILE}") 2>&1
+echo ">>> Guardando registro completo en: ${LOG_FILE}"
+echo ""
+
+# Verificar conexión a internet antes de comenzar
+if ! curl -fsSL --max-time 10 https://deb.debian.org >/dev/null 2>&1; then
+    echo "Error: No hay conexión a internet o no se puede alcanzar deb.debian.org."
+    exit 1
+fi
+
 # Función para detectar si el sistema usa GNOME o KDE Plasma
 detect_desktop() {
     local de=""
@@ -86,19 +98,28 @@ extrepo enable nvidia-cuda
 apt update
 apt install -y nvidia-open
 
-echo "=== [4/6] Instalando Plymouth (bgrt), FFmpeg y aceleración por hardware (Intel + NVIDIA) ==="
-apt install -y \
-    plymouth \
-    plymouth-themes \
-    ffmpeg \
-    libavcodec-extra \
-    gstreamer1.0-libav \
-    gstreamer1.0-plugins-bad \
-    gstreamer1.0-plugins-ugly \
-    intel-media-va-driver-non-free \
-    vainfo \
-    libnvidia-encode1 \
-    libnvcuvid1
+echo "=== [4/6] Instalando Plymouth (bgrt), FFmpeg y aceleración por hardware ==="
+MEDIA_PKGS=(
+    "plymouth"
+    "plymouth-themes"
+    "ffmpeg"
+    "libavcodec-extra"
+    "gstreamer1.0-libav"
+    "gstreamer1.0-plugins-bad"
+    "gstreamer1.0-plugins-ugly"
+    "libnvidia-encode1"
+    "libnvcuvid1"
+)
+
+# Detección condicional de GPU Intel para VA-API
+if command -v lspci >/dev/null 2>&1 && lspci | grep -qiE "vga.*intel|3d.*intel|display.*intel"; then
+    echo ">>> GPU Intel detectada: se añadirán intel-media-va-driver-non-free y vainfo."
+    MEDIA_PKGS+=("intel-media-va-driver-non-free" "vainfo")
+else
+    echo ">>> No se detectó GPU Intel: se omiten paquetes VA-API de Intel."
+fi
+
+apt install -y "${MEDIA_PKGS[@]}"
 
 # Corrección para "Información del sistema" de KDE Plasma con driver propietario NVIDIA:
 # sin libvulkan-dev falta el enlace simbólico libvulkan.so (solo existe libvulkan.so.1).
@@ -124,13 +145,16 @@ cat << 'EOF' > /etc/default/grub.d/99-silent-boot.cfg
 GRUB_TIMEOUT_STYLE=hidden
 GRUB_TIMEOUT=0
 GRUB_RECORDFAIL_TIMEOUT=0
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash acpi_backlight=native loglevel=3 systemd.show_status=auto rd.udev.log_level=3 vt.global_cursor_default=0"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash acpi_backlight=native nvidia-drm.modeset=1 nvidia-drm.fbdev=1 loglevel=3 systemd.show_status=auto rd.udev.log_level=3 vt.global_cursor_default=0"
 GRUB_TERMINAL=console
 GRUB_BACKGROUND=""
 EOF
 
-# Silenciar mensajes "Loading Linux..." y "Loading initial ramdisk..." de forma idempotente
+# Respaldo único y silencio idempotente para "Loading Linux..." y "Loading initial ramdisk..."
 if [[ -f /etc/grub.d/10_linux ]]; then
+    if [[ ! -f /etc/grub.d/10_linux.orig ]]; then
+        cp -a /etc/grub.d/10_linux /etc/grub.d/10_linux.orig
+    fi
     sed -i 's/^\([[:space:]]*\)message="\$(gettext_printf "Loading /\1#message="\$(gettext_printf "Loading /' /etc/grub.d/10_linux
 fi
 
@@ -167,8 +191,21 @@ apt install -y "${FLATPAK_PKGS[@]}"
 flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 echo ""
+echo ">>> Limpiando paquetes huérfanos y caché de APT..."
+apt autoremove -y
+apt clean
+
+echo ""
 echo "=========================================================================="
-echo " ¡Configuración completada! Reinicia el equipo (sudo reboot) para cargar "
-echo " el kernel de trixie-backports, nvidia-open, Plymouth bgrt y Flathub.    "
+echo " ¡Configuración completada!                                               "
 echo " Entorno detectado: ${DESKTOP_ENV^^}"
+echo " Registro guardado en: ${LOG_FILE}"
 echo "=========================================================================="
+
+read -r -p "¿Deseas reiniciar el equipo ahora para aplicar todos los cambios? [s/N]: " REPLY
+if [[ "${REPLY,,}" == "s" || "${REPLY,,}" == "si" || "${REPLY,,}" == "y" || "${REPLY,,}" == "yes" ]]; then
+    echo "Reiniciando..."
+    reboot
+else
+    echo "Reinicio pospuesto. Recuerda ejecutar 'sudo reboot' cuando estés listo."
+fi
