@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Evitar bloqueos por diálogos interactivos de debconf (ej. nvidia/plymouth)
+export DEBIAN_FRONTEND=noninteractive
+
 # Verificar ejecución como root o mediante sudo
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Error: Ejecuta este script con sudo (sudo bash $0)"
@@ -53,7 +56,6 @@ echo ">>> Entorno de escritorio detectado: ${DESKTOP_ENV^^}"
 echo ""
 
 echo "=== [1/6] Modernizando repositorios APT a formato DEB822 (.sources) ==="
-# Asegurar que los componentes non-free estén presentes antes o después de modernizar
 if [[ -f /etc/apt/sources.list ]]; then
     sed -i -E 's/^(deb(-src)?\s+\S+\s+trixie(-updates|-security)?\s+main).*$/\1 contrib non-free non-free-firmware/' /etc/apt/sources.list
 fi
@@ -116,27 +118,21 @@ esac
 plymouth-set-default-theme bgrt
 
 echo "=== [5/6] Configurando Silent Boot en GRUB y systemd-fsck ==="
-# Crear respaldo de /etc/default/grub antes de modificarlo
-if [[ -f /etc/default/grub ]]; then
-    BACKUP_GRUB="/etc/default/grub.bak.$(date +%Y%m%d_%H%M%S)"
-    cp -a /etc/default/grub "${BACKUP_GRUB}"
-    echo "Respaldo creado en: ${BACKUP_GRUB}"
-fi
-
-cat << 'EOF' > /etc/default/grub
-GRUB_DEFAULT=0
+# Usar drop-in en /etc/default/grub.d/ para no sobrescribir parámetros base del sistema
+mkdir -p /etc/default/grub.d
+cat << 'EOF' > /etc/default/grub.d/99-silent-boot.cfg
 GRUB_TIMEOUT_STYLE=hidden
 GRUB_TIMEOUT=0
 GRUB_RECORDFAIL_TIMEOUT=0
-GRUB_DISTRIBUTOR=`lsb_release -i -s 2> /dev/null || echo Debian`
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash acpi_backlight=native loglevel=3 systemd.show_status=auto rd.udev.log_level=3 vt.global_cursor_default=0"
-GRUB_CMDLINE_LINUX=""
 GRUB_TERMINAL=console
 GRUB_BACKGROUND=""
 EOF
 
-# Silenciar mensajes "Loading Linux..." y "Loading initial ramdisk..."
-sed -i 's/^\([[:space:]]*message="\$(gettext_printf "Loading \)/#\1/' /etc/grub.d/10_linux
+# Silenciar mensajes "Loading Linux..." y "Loading initial ramdisk..." de forma idempotente
+if [[ -f /etc/grub.d/10_linux ]]; then
+    sed -i 's/^\([[:space:]]*\)message="\$(gettext_printf "Loading /\1#message="\$(gettext_printf "Loading /' /etc/grub.d/10_linux
+fi
 
 # Silenciar salida estándar de fsck al inicio
 mkdir -p /etc/systemd/system/systemd-fsck@.service.d
