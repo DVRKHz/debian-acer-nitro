@@ -16,10 +16,14 @@ exec > >(tee -a "${LOG_FILE}") 2>&1
 echo ">>> Guardando registro completo en: ${LOG_FILE}"
 echo ""
 
-# Verificar conexión a internet antes de comenzar
-if ! curl -fsSL --max-time 10 https://deb.debian.org >/dev/null 2>&1; then
-    echo "Error: No hay conexión a internet o no se puede alcanzar deb.debian.org."
-    exit 1
+# Verificar conexión a internet antes de comenzar (si curl ya está disponible)
+if command -v curl >/dev/null 2>&1; then
+    if ! curl -fsSL --max-time 10 https://deb.debian.org >/dev/null 2>&1; then
+        echo "Error: No hay conexión a internet o no se puede alcanzar deb.debian.org."
+        exit 1
+    fi
+else
+    echo "Aviso: 'curl' aún no está instalado; se omitirá la comprobación previa de red."
 fi
 
 # Función para detectar si el sistema usa GNOME o KDE Plasma
@@ -93,7 +97,8 @@ apt update
 apt install -y -t trixie-backports linux-image-amd64 linux-headers-amd64
 
 echo "=== [3/6] Configurando extrepo e instalando drivers nvidia-open ==="
-apt install -y extrepo curl gnupg ca-certificates
+# Se incluye pciutils (lspci) por si es una instalación mínima (netinst)
+apt install -y extrepo curl gnupg ca-certificates pciutils
 extrepo enable nvidia-cuda
 apt update
 apt install -y nvidia-open
@@ -112,7 +117,7 @@ MEDIA_PKGS=(
 )
 
 # Detección condicional de GPU Intel para VA-API
-if command -v lspci >/dev/null 2>&1 && lspci | grep -qiE "vga.*intel|3d.*intel|display.*intel"; then
+if lspci | grep -qiE "vga.*intel|3d.*intel|display.*intel"; then
     echo ">>> GPU Intel detectada: se añadirán intel-media-va-driver-non-free y vainfo."
     MEDIA_PKGS+=("intel-media-va-driver-non-free" "vainfo")
 else
@@ -195,11 +200,23 @@ echo ">>> Limpiando paquetes huérfanos y caché de APT..."
 apt autoremove -y
 apt clean
 
+# Verificar si Secure Boot está activo para advertir sobre la llave MOK de DKMS
+if command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
+    echo ""
+    echo ">>> [ATENCIÓN] Secure Boot está ACTIVADO en este equipo."
+    if [[ -f /var/lib/dkms/mok.pub ]]; then
+        echo "    Para que el módulo nvidia-open cargue tras reiniciar, registra la llave MOK:"
+        echo "      sudo mokutil --import /var/lib/dkms/mok.pub"
+        echo "    Luego reinicia y completa el registro en la pantalla azul de MOK Manager."
+    fi
+fi
+
 echo ""
 echo "=========================================================================="
 echo " ¡Configuración completada!                                               "
 echo " Entorno detectado: ${DESKTOP_ENV^^}"
 echo " Registro guardado en: ${LOG_FILE}"
+echo " Tras reiniciar, puedes verificar con: cat /proc/cmdline && nvidia-smi    "
 echo "=========================================================================="
 
 read -r -p "¿Deseas reiniciar el equipo ahora para aplicar todos los cambios? [s/N]: " REPLY
