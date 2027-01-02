@@ -7,6 +7,7 @@ export DEBIAN_FRONTEND=noninteractive
 # Valores por defecto configurables por flags
 GRUB_TIMEOUT_VAL="0"
 PLYMOUTH_DELAY="5"   # Segundos extra que Plymouth permanece antes de SDDM
+KSPLASH_DELAY="4"    # Segundos extra de la pantalla de bienvenida de Plasma
 ENABLE_EARLY_KMS=true
 PERSIST_GRUB_PATCH=true
 LOG_FILE=""
@@ -364,6 +365,14 @@ EOF
     cat << 'EOF' > /etc/systemd/system/sddm.service.d/after-plymouth.conf
 [Unit]
 After=plymouth-quit.service
+EOF
+
+    # Lo mismo con la pantalla de bienvenida de Plasma (unidad de usuario,
+    # en /etc/systemd/user para que aplique a todos los usuarios)
+    mkdir -p /etc/systemd/user/plasma-ksplash-ready.service.d
+    cat << EOF > /etc/systemd/user/plasma-ksplash-ready.service.d/delay.conf
+[Service]
+ExecStartPre=/bin/sleep ${KSPLASH_DELAY}
 EOF
 fi
 
