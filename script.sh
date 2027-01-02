@@ -6,6 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Valores por defecto configurables por flags
 GRUB_TIMEOUT_VAL="0"
+PLYMOUTH_DELAY="5"   # Segundos extra que Plymouth permanece antes de SDDM
 ENABLE_EARLY_KMS=true
 PERSIST_GRUB_PATCH=true
 LOG_FILE=""
@@ -349,6 +350,21 @@ if [[ "${ENABLE_EARLY_KMS}" == true ]]; then
     fi
 else
     echo ">>> Early KMS omitido (--no-early-kms)."
+fi
+
+# Retrasar el cierre de Plymouth: amdgpu tarda en mostrar imagen y, sin esta
+# pausa, la animación termina antes de que el monitor alcance a verse
+if [[ "${DESKTOP_ENV}" == "kde" || "${DESKTOP_ENV}" == "both" ]]; then
+    echo ">>> Manteniendo Plymouth ${PLYMOUTH_DELAY} s antes de iniciar SDDM..."
+    mkdir -p /etc/systemd/system/plymouth-quit.service.d /etc/systemd/system/sddm.service.d
+    cat << EOF > /etc/systemd/system/plymouth-quit.service.d/delay.conf
+[Service]
+ExecStartPre=/bin/sleep ${PLYMOUTH_DELAY}
+EOF
+    cat << 'EOF' > /etc/systemd/system/sddm.service.d/after-plymouth.conf
+[Unit]
+After=plymouth-quit.service
+EOF
 fi
 
 update-grub
